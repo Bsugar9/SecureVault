@@ -3,6 +3,7 @@ package com.example.securedb
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import androidx.lifecycle.Lifecycle
 import android.view.View
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,6 +42,8 @@ class SettingsActivity : BaseActivity() {
     }
 
     private var pendingExportPassword: String? = null
+    private var pendingExportOutcome: Result<VaultBackup.ExportSummary>? = null
+    private var pendingImportOutcome: Result<VaultBackup.ImportSummary>? = null
 
     private val exportVaultLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
         val password = pendingExportPassword
@@ -152,6 +155,18 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        pendingExportOutcome?.let { outcome ->
+            pendingExportOutcome = null
+            showExportOutcome(outcome)
+        }
+        pendingImportOutcome?.let { outcome ->
+            pendingImportOutcome = null
+            showImportOutcome(outcome)
+        }
+    }
+
     /**
      * Writes an encrypted backup using the master password that was just verified.
      */
@@ -163,20 +178,52 @@ class SettingsActivity : BaseActivity() {
                 output.use { VaultBackup.export(this, masterPassword, it) }
             }
             runOnUiThread {
-                outcome.onSuccess { summary ->
-                    AlertDialog.Builder(this)
-                        .setTitle("Export Complete")
-                        .setMessage(
-                            "${summary.entries} entries from ${summary.categories} categories are now " +
-                                "encrypted in this backup. You will need your master password to import it."
-                        )
-                        .setPositiveButton("OK", null)
-                        .show()
-                }.onFailure { error ->
-                    Toast.makeText(this, "Export failed: ${error.message}", Toast.LENGTH_LONG).show()
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    showExportOutcome(outcome)
+                } else {
+                    pendingExportOutcome = outcome
                 }
             }
         }.start()
+    }
+
+    private fun showExportOutcome(outcome: Result<VaultBackup.ExportSummary>) {
+        if (isFinishing || isDestroyed) return
+        outcome.onSuccess { summary ->
+            AlertDialog.Builder(this)
+                .setTitle("Export Complete")
+                .setMessage(
+                    "${summary.entries} entries from ${summary.categories} categories are now " +
+                        "encrypted in this backup. You will need your master password to import it."
+                )
+                .setPositiveButton("OK", null)
+                .show()
+        }.onFailure { error ->
+            Toast.makeText(this, "Export failed: ${error.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showImportOutcome(outcome: Result<VaultBackup.ImportSummary>) {
+        if (isFinishing || isDestroyed) return
+        outcome.onSuccess { summary ->
+            AlertDialog.Builder(this)
+                .setTitle("Import Complete")
+                .setMessage(buildImportMessage(summary))
+                .setPositiveButton("OK", null)
+                .show()
+        }.onFailure { error ->
+            val message = when (error) {
+                is VaultBackup.WrongPasswordException ->
+                    "This backup was encrypted with a different master password."
+                is VaultBackup.InvalidBackupException -> error.message
+                else -> "Import failed: ${error.message}"
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Import Failed")
+                .setMessage(message)
+                .setPositiveButton("OK", null)
+                .show()
+        }
     }
 
     /**
@@ -216,24 +263,10 @@ class SettingsActivity : BaseActivity() {
                 input.use { VaultBackup.import(this, masterPassword, it) }
             }
             runOnUiThread {
-                outcome.onSuccess { summary ->
-                    AlertDialog.Builder(this)
-                        .setTitle("Import Complete")
-                        .setMessage(buildImportMessage(summary))
-                        .setPositiveButton("OK", null)
-                        .show()
-                }.onFailure { error ->
-                    val message = when (error) {
-                        is VaultBackup.WrongPasswordException ->
-                            "This backup was encrypted with a different master password."
-                        is VaultBackup.InvalidBackupException -> error.message
-                        else -> "Import failed: ${error.message}"
-                    }
-                    AlertDialog.Builder(this)
-                        .setTitle("Import Failed")
-                        .setMessage(message)
-                        .setPositiveButton("OK", null)
-                        .show()
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    showImportOutcome(outcome)
+                } else {
+                    pendingImportOutcome = outcome
                 }
             }
         }.start()
