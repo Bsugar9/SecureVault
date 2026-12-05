@@ -72,7 +72,6 @@ class SettingsActivity : BaseActivity() {
         val checkBiometrics = findViewById<CheckBox>(R.id.checkBiometrics)
         val checkAutoLock = findViewById<CheckBox>(R.id.checkAutoLock)
         val btnSelectImg = findViewById<Button>(R.id.btnSelectImage)
-        val btnViewLogs = findViewById<Button>(R.id.btnViewLogs)
         val btnExport = findViewById<Button>(R.id.btnExportVault)
         val btnSave = findViewById<Button>(R.id.btnSaveTheme)
 
@@ -114,7 +113,6 @@ class SettingsActivity : BaseActivity() {
         }
 
         btnSelectImg.setOnClickListener { pickImageLauncher.launch("image/*") }
-        btnViewLogs.setOnClickListener { showLogs() }
         btnExport.setOnClickListener { exportVaultLauncher.launch("secure_vault_backup.db") }
 
         updatePreview()
@@ -138,18 +136,6 @@ class SettingsActivity : BaseActivity() {
             Toast.makeText(this, "Settings Saved!", Toast.LENGTH_SHORT).show()
             finish()
         }
-    }
-
-    private fun showLogs() {
-        val pass = intent.getByteArrayExtra("DB_PASSWORD") ?: return
-        val logs = DatabaseHelper(this, pass).getLogs()
-        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, logs)
-        
-        AlertDialog.Builder(this)
-            .setTitle("Security Event History")
-            .setAdapter(adapter, null)
-            .setPositiveButton("OK", null)
-            .show()
     }
 
     private fun exportVault(destUri: Uri) {
@@ -223,7 +209,6 @@ class SettingsActivity : BaseActivity() {
         ThemeManager.applyThemeToCard(previewCard, currentBorderHue, currentBorderSat, currentBorderVal, currentRadius)
         ThemeManager.applyFontToView(previewCardText, currentFontType, currentFontSize)
         
-        ThemeManager.applyThemeToButton(findViewById(R.id.btnViewLogs), currentBtnHue, currentBtnSat, currentBtnVal, currentGlow, currentRadius, currentFontType, currentFontSize)
         ThemeManager.applyThemeToButton(findViewById(R.id.btnExportVault), currentBtnHue, currentBtnSat, currentBtnVal, currentGlow, currentRadius, currentFontType, currentFontSize)
         ThemeManager.applyThemeToButton(findViewById(R.id.btnSaveTheme), currentBtnHue, currentBtnSat, currentBtnVal, currentGlow, currentRadius, currentFontType, currentFontSize)
     }

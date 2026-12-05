@@ -3,29 +3,43 @@ package com.example.securedb
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
-import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import java.io.File
 import java.util.concurrent.Executor
 
 class LoginActivity : BaseActivity() {
 
-    private var failedAttempts = 0
+    companion object {
+        private const val AUTH_PREFS = "secure_vault_auth"
+        private const val KEY_SAVED_PASS = "saved_pass"
+        private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
+        private const val MAX_ATTEMPTS = 5
+        private const val DATABASE_NAME = "secure_vault.db"
+    }
+
     private var secretClickCount = 0
     private var volumeSequence = ""
     private lateinit var executor: Executor
     private lateinit var biometricPrompt: BiometricPrompt
     private lateinit var promptInfo: BiometricPrompt.PromptInfo
 
+    private val authPrefs by lazy { getSharedPreferences(AUTH_PREFS, MODE_PRIVATE) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         System.loadLibrary("sqlcipher")
+
+        // The vault is being opened again, so consume any pending auto-lock request.
+        // Otherwise unlocking would immediately bounce back to this screen.
+        VaultApplication.shouldLock = false
 
         if (!databaseExists()) {
             startActivity(Intent(this, SetupActivity::class.java))
@@ -57,11 +71,9 @@ class LoginActivity : BaseActivity() {
                 val passBytes = password.toByteArray()
                 if (validatePassword(passBytes)) {
                     savePasswordSecurely(passBytes)
-                    DatabaseHelper(this, passBytes).addLog("Successful Password Login")
+                    resetFailedAttempts()
                     proceedToMain(passBytes)
                 } else {
-                    // Try to log failure even if we can't open DB? No, need valid pass.
-                    // Instead, we just handle the counter.
                     SecurityUtils.clear(passBytes)
                     handleFailedAttempt()
                 }
@@ -72,12 +84,32 @@ class LoginActivity : BaseActivity() {
 
         secretWipe.setOnClickListener {
             secretClickCount++
-            if (secretClickCount >= 10) { }
         }
 
         if (ThemeManager.getBiometricsEnabled(this)) {
-            setupBiometrics()
+            promptForBiometrics()
+        }
+    }
+
+    private fun promptForBiometrics() {
+        val canAuthenticate = BiometricManager.from(this)
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+        if (canAuthenticate != BiometricManager.BIOMETRIC_SUCCESS) return
+
+        val savedPass = getSavedPasswordSecurely() ?: return
+        val savedPassWorks = validatePassword(savedPass)
+        SecurityUtils.clear(savedPass)
+        if (!savedPassWorks) {
+            // Stored key cannot open the vault; forget it and fall back to the password.
+            authPrefs.edit().remove(KEY_SAVED_PASS).apply()
+            return
+        }
+
+        setupBiometrics()
+        try {
             biometricPrompt.authenticate(promptInfo)
+        } catch (e: Exception) {
+            // No usable biometric hardware/dialog: fall back to the master password.
         }
     }
 
@@ -88,9 +120,18 @@ class LoginActivity : BaseActivity() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     super.onAuthenticationSucceeded(result)
                     val savedPass = getSavedPasswordSecurely()
-                    if (savedPass != null) {
-                        DatabaseHelper(this@LoginActivity, savedPass).addLog("Successful Biometric Login")
+                    if (savedPass != null && validatePassword(savedPass)) {
+                        resetFailedAttempts()
                         proceedToMain(savedPass)
+                    } else {
+                        // The stored key no longer opens the vault: forget it and ask for the password.
+                        authPrefs.edit().remove(KEY_SAVED_PASS).apply()
+                        SecurityUtils.clear(savedPass)
+                        Toast.makeText(
+                            this@LoginActivity,
+                            "Biometric unlock is unavailable. Please enter your master password.",
+                            Toast.LENGTH_LONG
+                        ).show()
                     }
                 }
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -109,17 +150,16 @@ class LoginActivity : BaseActivity() {
     }
 
     private fun savePasswordSecurely(password: ByteArray) {
-        val prefs = getSharedPreferences("secure_vault_auth", MODE_PRIVATE)
-        prefs.edit().putString("saved_pass", android.util.Base64.encodeToString(password, android.util.Base64.DEFAULT)).apply()
+        authPrefs.edit().putString(KEY_SAVED_PASS, android.util.Base64.encodeToString(password, android.util.Base64.DEFAULT)).apply()
     }
 
     private fun getSavedPasswordSecurely(): ByteArray? {
-        val prefs = getSharedPreferences("secure_vault_auth", MODE_PRIVATE)
-        val encoded = prefs.getString("saved_pass", null) ?: return null
+        val encoded = authPrefs.getString(KEY_SAVED_PASS, null) ?: return null
         return android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
     }
 
     private fun proceedToMain(password: ByteArray) {
+        VaultApplication.shouldLock = false
         val intent = Intent(this, MainActivity::class.java)
         intent.putExtra("DB_PASSWORD", password)
         startActivity(intent)
@@ -135,9 +175,9 @@ class LoginActivity : BaseActivity() {
                 }
                 KeyEvent.KEYCODE_VOLUME_UP -> {
                     if (volumeSequence == "DOWN") {
-                        showWipeConfirmation()
-                        volumeSequence = ""
                         secretClickCount = 0
+                        volumeSequence = ""
+                        showWipeConfirmation()
                         return true
                     }
                 }
@@ -164,34 +204,50 @@ class LoginActivity : BaseActivity() {
     }
 
     private fun databaseExists(): Boolean {
-        val dbFile = getDatabasePath("secure_vault.db")
+        val dbFile = getDatabasePath(DATABASE_NAME)
         return dbFile != null && dbFile.exists()
     }
 
     private fun handleFailedAttempt() {
-        failedAttempts++
-        if (failedAttempts == 4) {
+        // Stored in preferences so the counter survives screen recreation and app restarts.
+        val attempts = authPrefs.getInt(KEY_FAILED_ATTEMPTS, 0) + 1
+        authPrefs.edit().putInt(KEY_FAILED_ATTEMPTS, attempts).apply()
+
+        if (attempts == MAX_ATTEMPTS - 1) {
             AlertDialog.Builder(this)
                 .setTitle("SECURITY WARNING")
                 .setMessage("Final Warning: You have one attempt remaining. If the next password is incorrect, the vault database will be permanently wiped for security.")
                 .setPositiveButton("I Understand", null)
                 .show()
-        } else if (failedAttempts >= 5) {
+        } else if (attempts >= MAX_ATTEMPTS) {
             wipeDatabase()
             Toast.makeText(this, "Vault wiped due to security breach", Toast.LENGTH_LONG).show()
             startActivity(Intent(this, SetupActivity::class.java))
             finish()
         } else {
-            Toast.makeText(this, "Incorrect password. Attempt $failedAttempts/5", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Incorrect password. Attempt $attempts/$MAX_ATTEMPTS", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun resetFailedAttempts() {
+        if (authPrefs.contains(KEY_FAILED_ATTEMPTS)) {
+            authPrefs.edit().remove(KEY_FAILED_ATTEMPTS).apply()
         }
     }
 
     private fun wipeDatabase() {
-        val dbFile = getDatabasePath("secure_vault.db")
-        if (dbFile != null && dbFile.exists()) {
-            dbFile.delete()
+        val dbFile = getDatabasePath(DATABASE_NAME)
+        val dir = dbFile.parentFile
+        if (dir != null) {
+            listOf(DATABASE_NAME, "$DATABASE_NAME-wal", "$DATABASE_NAME-shm", "$DATABASE_NAME-journal").forEach { name ->
+                val file = File(dir, name)
+                if (file.exists()) {
+                    file.delete()
+                }
+            }
         }
-        getSharedPreferences("secure_vault_auth", MODE_PRIVATE).edit().clear().apply()
+        authPrefs.edit().clear().apply()
+        VaultApplication.dbPassword = null
     }
 
     private fun validatePassword(password: ByteArray): Boolean {

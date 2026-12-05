@@ -6,8 +6,6 @@ import net.zetetic.database.sqlcipher.SQLiteConnection
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SQLiteDatabaseHook
 import net.zetetic.database.sqlcipher.SQLiteOpenHelper
-import java.text.SimpleDateFormat
-import java.util.*
 
 class DatabaseHelper(context: Context, dbPass: ByteArray) : SQLiteOpenHelper(
     context,
@@ -29,7 +27,7 @@ class DatabaseHelper(context: Context, dbPass: ByteArray) : SQLiteOpenHelper(
 
     companion object {
         private const val DATABASE_NAME = "secure_vault.db"
-        private const val DATABASE_VERSION = 4 // Bump for logs table
+        private const val DATABASE_VERSION = 4
         
         private const val TABLE_CATEGORIES = "categories"
         private const val COLUMN_CAT_ID = "id"
@@ -41,55 +39,17 @@ class DatabaseHelper(context: Context, dbPass: ByteArray) : SQLiteOpenHelper(
         private const val COLUMN_ENTRY_TITLE = "title"
         private const val COLUMN_ENTRY_PASSWORD = "password"
         private const val COLUMN_ENTRY_ICON = "icon_id"
-
-        private const val TABLE_LOGS = "security_logs"
-        private const val COLUMN_LOG_ID = "id"
-        private const val COLUMN_LOG_EVENT = "event"
-        private const val COLUMN_LOG_TIME = "timestamp"
     }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE $TABLE_CATEGORIES ($COLUMN_CAT_ID INTEGER PRIMARY KEY AUTOINCREMENT, $COLUMN_CAT_NAME TEXT)")
         db.execSQL("CREATE TABLE $TABLE_ENTRIES ($COLUMN_ENTRY_ID INTEGER PRIMARY KEY AUTOINCREMENT, $COLUMN_ENTRY_CAT_ID INTEGER, $COLUMN_ENTRY_TITLE TEXT, $COLUMN_ENTRY_PASSWORD TEXT, $COLUMN_ENTRY_ICON INTEGER DEFAULT 0)")
-        db.execSQL("CREATE TABLE $TABLE_LOGS ($COLUMN_LOG_ID INTEGER PRIMARY KEY AUTOINCREMENT, $COLUMN_LOG_EVENT TEXT, $COLUMN_LOG_TIME TEXT)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE $TABLE_ENTRIES ADD COLUMN $COLUMN_ENTRY_ICON INTEGER DEFAULT 0")
         }
-        if (oldVersion < 4) {
-            db.execSQL("CREATE TABLE $TABLE_LOGS ($COLUMN_LOG_ID INTEGER PRIMARY KEY AUTOINCREMENT, $COLUMN_LOG_EVENT TEXT, $COLUMN_LOG_TIME TEXT)")
-        }
-    }
-
-    // Logging
-    fun addLog(event: String) {
-        val db = this.writableDatabase
-        val values = ContentValues()
-        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-        values.put(COLUMN_LOG_EVENT, event)
-        values.put(COLUMN_LOG_TIME, sdf.format(Date()))
-        db.insert(TABLE_LOGS, null, values)
-        db.close()
-        this.close()
-    }
-
-    fun getLogs(): List<String> {
-        val list = mutableListOf<String>()
-        val db = this.readableDatabase
-        val cursor = db.rawQuery("SELECT * FROM $TABLE_LOGS ORDER BY $COLUMN_LOG_ID DESC LIMIT 20", null)
-        if (cursor.moveToFirst()) {
-            do {
-                val event = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_LOG_EVENT))
-                val time = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_LOG_TIME))
-                list.add("[$time] $event")
-            } while (cursor.moveToNext())
-        }
-        cursor.close()
-        db.close()
-        this.close()
-        return list
     }
 
     // Category Operations

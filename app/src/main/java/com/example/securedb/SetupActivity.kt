@@ -46,6 +46,9 @@ class SetupActivity : BaseActivity() {
 
             val passBytes = pass.toByteArray()
             try {
+                VaultApplication.shouldLock = false
+                VaultApplication.dbPassword = passBytes
+
                 val dbHelper = DatabaseHelper(this, passBytes)
                 dbHelper.writableDatabase.close()
                 dbHelper.close()
@@ -58,6 +61,7 @@ class SetupActivity : BaseActivity() {
                 startActivity(intent)
                 finish()
             } catch (e: Exception) {
+                VaultApplication.dbPassword = null
                 SecurityUtils.clear(passBytes)
                 Toast.makeText(this, "Error initializing vault: ${e.message}", Toast.LENGTH_LONG).show()
             }

@@ -26,7 +26,7 @@
     <string name="hint_entry_pass">Value / Password</string>
     <string name="select_icon">Select Icon</string>
     <string name="verify_title">Verification Required</string>
-    <string name="verify_msg">Please enter your master password to reveal this entry.</string>
+    <string name="verify_msg">Please enter your master password to continue.</string>
     <string name="wipe_confirm_title">CRITICAL ACTION</string>
     <string name="wipe_confirm_msg">Are You Absolutely Sure You Want To Wipe The Existing Database?</string>
     <string name="security_warning_title">SECURITY WARNING</string>
@@ -53,7 +53,6 @@
     <string name="check_biometrics">Enable Biometric Unlock</string>
     <string name="check_autolock">Auto-lock on Background</string>
     <string name="system_tools">System &amp; Tools</string>
-    <string name="btn_view_logs">View Security Logs</string>
     <string name="btn_export">Export Encrypted Vault</string>
     <string name="btn_save_apply">Save and Apply</string>
 </resources>

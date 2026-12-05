@@ -2,7 +2,6 @@ package com.example.securedb
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -23,7 +22,7 @@ class MainActivity : BaseActivity() {
     private lateinit var entryAdapter: EntryAdapter
     private lateinit var recyclerView: RecyclerView
     private var dbPassword: ByteArray? = null
-    
+
     private var currentCategory: Category? = null
     private var selectedCategory: Category? = null
     private var selectedEntry: EntryModel? = null
@@ -33,7 +32,7 @@ class MainActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        dbPassword = intent.getByteArrayExtra("DB_PASSWORD")
+        dbPassword = getDbPassword()
         if (dbPassword == null) {
             finish()
             return
@@ -54,33 +53,44 @@ class MainActivity : BaseActivity() {
         recyclerView = findViewById(R.id.recyclerView)
         recyclerView.layoutManager = LinearLayoutManager(this)
 
-        categoryAdapter = CategoryAdapter(emptyList()) { category ->
+        categoryAdapter = CategoryAdapter(emptyList(), { category ->
             currentCategory = category
-            selectedCategory = category
+            clearSelection()
             // When moving to entries, reset sort order to valid column
             currentSortOrder = "title ASC"
             refreshList()
-        }
+        }, { category ->
+            selectedCategory = category
+            selectedEntry = null
+            categoryAdapter.setSelected(category.id)
+            Toast.makeText(this, "Selected \"${category.name}\"", Toast.LENGTH_SHORT).show()
+        })
 
-        entryAdapter = EntryAdapter(emptyList()) { entry ->
-            selectedEntry = entry
+        entryAdapter = EntryAdapter(emptyList(), { entry ->
             showEntryDetails(entry)
-        }
+        }, { entry ->
+            selectedEntry = entry
+            selectedCategory = null
+            entryAdapter.setSelected(entry.id)
+            Toast.makeText(this, "Selected \"${entry.title}\"", Toast.LENGTH_SHORT).show()
+        })
 
         recyclerView.adapter = categoryAdapter
 
-        findViewById<Button>(R.id.btnAdd).setOnClickListener { 
-            if (currentCategory == null) showAddCategoryDialog() else showAddEntryDialog() 
+        findViewById<Button>(R.id.btnAdd).setOnClickListener {
+            if (currentCategory == null) showAddCategoryDialog() else showAddEntryDialog()
         }
-        findViewById<Button>(R.id.btnEdit).setOnClickListener { 
+        findViewById<Button>(R.id.btnEdit).setOnClickListener {
             if (currentCategory == null) {
-                Toast.makeText(this, "Select an entry to edit (inside a category)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Open a category to edit an entry", Toast.LENGTH_SHORT).show()
             } else if (selectedEntry != null) {
-                showEditEntryDialog()
+                verifyMasterPassword { showEditEntryDialog() }
+            } else {
+                Toast.makeText(this, "Long-press an entry to select it", Toast.LENGTH_SHORT).show()
             }
         }
         findViewById<Button>(R.id.btnDelete).setOnClickListener { deleteSelected() }
-        
+
         findViewById<Button>(R.id.btnSettings).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
@@ -92,7 +102,7 @@ class MainActivity : BaseActivity() {
             override fun handleOnBackPressed() {
                 if (currentCategory != null) {
                     currentCategory = null
-                    selectedEntry = null
+                    clearSelection()
                     // Reset to valid category column
                     currentSortOrder = "name ASC"
                     refreshList()
@@ -101,6 +111,18 @@ class MainActivity : BaseActivity() {
                 }
             }
         })
+    }
+
+    /**
+     * The master password travels with the intent when the vault is opened, and is kept by
+     * VaultApplication so a screen recreated after an auto-lock can still use the vault.
+     */
+    private fun getDbPassword(): ByteArray? {
+        intent.getByteArrayExtra("DB_PASSWORD")?.let {
+            VaultApplication.dbPassword = it
+            return it
+        }
+        return VaultApplication.dbPassword
     }
 
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
@@ -134,6 +156,10 @@ class MainActivity : BaseActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (!isChangingConfigurations) {
+            SecurityUtils.clear(VaultApplication.dbPassword)
+            VaultApplication.dbPassword = null
+        }
         SecurityUtils.clear(dbPassword)
     }
 
@@ -142,6 +168,13 @@ class MainActivity : BaseActivity() {
         ThemeManager.applyThemeToButton(findViewById(R.id.btnEdit))
         ThemeManager.applyThemeToButton(findViewById(R.id.btnDelete))
         ThemeManager.applyThemeToButton(findViewById(R.id.btnSettings))
+    }
+
+    private fun clearSelection() {
+        selectedCategory = null
+        selectedEntry = null
+        if (::categoryAdapter.isInitialized) categoryAdapter.setSelected(null)
+        if (::entryAdapter.isInitialized) entryAdapter.setSelected(null)
     }
 
     private fun showAddCategoryDialog() {
@@ -175,9 +208,9 @@ class MainActivity : BaseActivity() {
         ThemeManager.applyThemeToEditText(valueInput)
 
         var selectedIcon = 0
-        val icons = listOf<ImageButton>(view.findViewById(R.id.icon0), view.findViewById(R.id.icon1), 
+        val icons = listOf<ImageButton>(view.findViewById(R.id.icon0), view.findViewById(R.id.icon1),
             view.findViewById(R.id.icon2), view.findViewById(R.id.icon3), view.findViewById(R.id.icon4))
-        
+
         icons.forEachIndexed { index, btn ->
             btn.setOnClickListener {
                 selectedIcon = index
@@ -210,11 +243,11 @@ class MainActivity : BaseActivity() {
         valueInput.setText(entry.password)
 
         var selectedIcon = entry.iconId
-        val icons = listOf<ImageButton>(view.findViewById(R.id.icon0), view.findViewById(R.id.icon1), 
+        val icons = listOf<ImageButton>(view.findViewById(R.id.icon0), view.findViewById(R.id.icon1),
             view.findViewById(R.id.icon2), view.findViewById(R.id.icon3), view.findViewById(R.id.icon4))
-        
-        icons[selectedIcon].setBackgroundColor(Color.LTGRAY)
+
         icons.forEachIndexed { index, btn ->
+            btn.setBackgroundColor(if (index == selectedIcon) Color.LTGRAY else Color.TRANSPARENT)
             btn.setOnClickListener {
                 selectedIcon = index
                 icons.forEach { it.setBackgroundColor(Color.TRANSPARENT) }
@@ -225,6 +258,7 @@ class MainActivity : BaseActivity() {
         builder.setView(view)
         builder.setPositiveButton("Save") { _, _ ->
             DatabaseHelper(this, dbPass).updateEntry(entry.id, titleInput.text.toString(), valueInput.text.toString(), selectedIcon)
+            clearSelection()
             refreshList()
         }
         builder.setNegativeButton("Cancel", null)
@@ -232,24 +266,31 @@ class MainActivity : BaseActivity() {
     }
 
     private fun showEntryDetails(entry: EntryModel) {
+        verifyMasterPassword { showRevealDialog(entry) }
+    }
+
+    /**
+     * Asks for the master password before any stored value is shown or edited.
+     */
+    private fun verifyMasterPassword(onVerified: () -> Unit) {
         val dbPass = dbPassword ?: return
-        
+
         val builder = AlertDialog.Builder(this)
         val view = layoutInflater.inflate(R.layout.dialog_verify_password, null)
         val verifyInput = view.findViewById<EditText>(R.id.verifyPasswordInput)
         ThemeManager.applyThemeToEditText(verifyInput)
 
         builder.setView(view)
-        builder.setPositiveButton("Reveal") { _, _ ->
-            val input = verifyInput.text.toString()
-            val inputBytes = input.toByteArray()
-            
-            if (inputBytes.contentEquals(dbPass)) {
-                showRevealDialog(entry)
+        builder.setPositiveButton("Verify") { _, _ ->
+            val inputBytes = verifyInput.text.toString().toByteArray()
+            val matches = inputBytes.contentEquals(dbPass)
+            SecurityUtils.clear(inputBytes)
+
+            if (matches) {
+                onVerified()
             } else {
                 Toast.makeText(this, "Incorrect Master Password", Toast.LENGTH_SHORT).show()
             }
-            SecurityUtils.clear(inputBytes)
         }
         builder.setNegativeButton("Cancel", null)
         builder.show()
@@ -260,7 +301,7 @@ class MainActivity : BaseActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(64, 32, 64, 32)
         }
-        
+
         val passText = TextView(this).apply {
             text = "Password: ${entry.password}"
             ThemeManager.applyFontToView(this)
@@ -313,16 +354,44 @@ class MainActivity : BaseActivity() {
 
     private fun deleteSelected() {
         val dbPass = dbPassword ?: return
-        if (currentCategory == null && selectedCategory != null) {
-            DatabaseHelper(this, dbPass).deleteCategory(selectedCategory!!.id)
-            selectedCategory = null
-            refreshList()
-        } else if (currentCategory != null && selectedEntry != null) {
-            DatabaseHelper(this, dbPass).deleteEntry(selectedEntry!!.id)
-            selectedEntry = null
-            refreshList()
+
+        if (currentCategory == null) {
+            val category = selectedCategory
+            if (category == null) {
+                Toast.makeText(this, "Long-press a category to select it", Toast.LENGTH_SHORT).show()
+                return
+            }
+            deleteCategoryWithConfirmation(category)
         } else {
-            Toast.makeText(this, "Select an item to delete", Toast.LENGTH_SHORT).show()
+            val entry = selectedEntry
+            if (entry == null) {
+                Toast.makeText(this, "Long-press an entry to select it", Toast.LENGTH_SHORT).show()
+                return
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Delete Entry")
+                .setMessage("Delete \"${entry.title}\"? This cannot be undone.")
+                .setPositiveButton("Delete") { _, _ ->
+                    DatabaseHelper(this, dbPass).deleteEntry(entry.id)
+                    clearSelection()
+                    refreshList()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
         }
+    }
+
+    private fun deleteCategoryWithConfirmation(category: Category) {
+        val dbPass = dbPassword ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Delete Category")
+            .setMessage("Delete \"${category.name}\" and every entry inside it? This cannot be undone.")
+            .setPositiveButton("Delete") { _, _ ->
+                DatabaseHelper(this, dbPass).deleteCategory(category.id)
+                clearSelection()
+                refreshList()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 }
