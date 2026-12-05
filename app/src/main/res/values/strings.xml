@@ -54,5 +54,6 @@
     <string name="check_autolock">Auto-lock on Background</string>
     <string name="system_tools">System &amp; Tools</string>
     <string name="btn_export">Export Encrypted Vault</string>
+    <string name="btn_import">Import Encrypted Vault</string>
     <string name="btn_save_apply">Save and Apply</string>
 </resources>

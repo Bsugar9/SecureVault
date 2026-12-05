@@ -287,6 +287,13 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="@string/btn_export"
+            android:layout_marginBottom="12dp"/>
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/btnImportVault"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_import"
             android:layout_marginBottom="32dp"/>
 
         <androidx.appcompat.widget.AppCompatButton

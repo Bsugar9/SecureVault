@@ -29,7 +29,7 @@ Secure Vault is a high-security, professional-grade Android application designed
 
 ## ⚙️ Advanced Tools
 
-- **Encrypted Export**: Export your entire encrypted database to a secure backup file.
+- **Encrypted Export / Import**: Export every category and entry to a backup encrypted with your master password, and import it back on any device with the same master password.
 - **Secret Reset Trigger**: A hidden recovery sequence (10-tap version label + volume key combo) to reset the vault.
 
 ## 🚀 Getting Started

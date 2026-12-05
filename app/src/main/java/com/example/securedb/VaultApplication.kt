@@ -18,6 +18,9 @@ class VaultApplication : Application() {
     override fun onCreate() {
         super.onCreate()
 
+        // Every screen may open the vault (including backup export/import in settings).
+        System.loadLibrary("sqlcipher")
+
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) {
                 // App went to background

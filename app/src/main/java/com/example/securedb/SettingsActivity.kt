@@ -8,7 +8,6 @@ import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.card.MaterialCardView
-import java.io.FileInputStream
 
 class SettingsActivity : BaseActivity() {
 
@@ -41,8 +40,16 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
+    private var pendingExportPassword: String? = null
+
     private val exportVaultLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
-        uri?.let { exportVault(it) }
+        val password = pendingExportPassword
+        pendingExportPassword = null
+        if (uri != null && password != null) exportVault(uri, password)
+    }
+
+    private val importVaultLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        uri?.let { promptImportPassword(it) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +80,7 @@ class SettingsActivity : BaseActivity() {
         val checkAutoLock = findViewById<CheckBox>(R.id.checkAutoLock)
         val btnSelectImg = findViewById<Button>(R.id.btnSelectImage)
         val btnExport = findViewById<Button>(R.id.btnExportVault)
+        val btnImport = findViewById<Button>(R.id.btnImportVault)
         val btnSave = findViewById<Button>(R.id.btnSaveTheme)
 
         // Load current values
@@ -113,7 +121,13 @@ class SettingsActivity : BaseActivity() {
         }
 
         btnSelectImg.setOnClickListener { pickImageLauncher.launch("image/*") }
-        btnExport.setOnClickListener { exportVaultLauncher.launch("secure_vault_backup.db") }
+        btnExport.setOnClickListener {
+            promptMasterPassword("Export Vault") { password ->
+                pendingExportPassword = password
+                exportVaultLauncher.launch("secure_vault_backup.svb")
+            }
+        }
+        btnImport.setOnClickListener { importVaultLauncher.launch(arrayOf("*/*")) }
 
         updatePreview()
 
@@ -138,17 +152,147 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
-    private fun exportVault(destUri: Uri) {
-        try {
-            val dbFile = getDatabasePath("secure_vault.db")
-            contentResolver.openOutputStream(destUri)?.use { output ->
-                FileInputStream(dbFile).use { input ->
-                    input.copyTo(output)
+    /**
+     * Writes an encrypted backup using the master password that was just verified.
+     */
+    private fun exportVault(destUri: Uri, masterPassword: String) {
+        Thread {
+            val outcome = runCatching {
+                val output = contentResolver.openOutputStream(destUri)
+                    ?: error("Could not open the selected file")
+                output.use { VaultBackup.export(this, masterPassword, it) }
+            }
+            runOnUiThread {
+                outcome.onSuccess { summary ->
+                    AlertDialog.Builder(this)
+                        .setTitle("Export Complete")
+                        .setMessage(
+                            "${summary.entries} entries from ${summary.categories} categories are now " +
+                                "encrypted in this backup. You will need your master password to import it."
+                        )
+                        .setPositiveButton("OK", null)
+                        .show()
+                }.onFailure { error ->
+                    Toast.makeText(this, "Export failed: ${error.message}", Toast.LENGTH_LONG).show()
                 }
             }
-            Toast.makeText(this, "Vault Exported Successfully", Toast.LENGTH_LONG).show()
+        }.start()
+    }
+
+    /**
+     * A backup can only be imported with the password it was encrypted with, which is also
+     * this vault's master password, so both are checked before anything is written.
+     */
+    private fun promptImportPassword(sourceUri: Uri) {
+        val view = layoutInflater.inflate(R.layout.dialog_verify_password, null)
+        val input = view.findViewById<EditText>(R.id.verifyPasswordInput)
+        ThemeManager.applyThemeToEditText(input)
+
+        AlertDialog.Builder(this)
+            .setTitle("Import Backup")
+            .setMessage("Enter the master password this backup was encrypted with.")
+            .setView(view)
+            .setPositiveButton("Import") { _, _ ->
+                val password = input.text.toString()
+                if (password.isEmpty()) {
+                    Toast.makeText(this, "Please enter a password", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                if (!validateMasterPassword(password)) {
+                    Toast.makeText(this, "That is not this vault's master password", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                importVault(sourceUri, password)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun importVault(sourceUri: Uri, masterPassword: String) {
+        Thread {
+            val outcome = runCatching {
+                val input = contentResolver.openInputStream(sourceUri)
+                    ?: error("Could not open the selected file")
+                input.use { VaultBackup.import(this, masterPassword, it) }
+            }
+            runOnUiThread {
+                outcome.onSuccess { summary ->
+                    AlertDialog.Builder(this)
+                        .setTitle("Import Complete")
+                        .setMessage(buildImportMessage(summary))
+                        .setPositiveButton("OK", null)
+                        .show()
+                }.onFailure { error ->
+                    val message = when (error) {
+                        is VaultBackup.WrongPasswordException ->
+                            "This backup was encrypted with a different master password."
+                        is VaultBackup.InvalidBackupException -> error.message
+                        else -> "Import failed: ${error.message}"
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("Import Failed")
+                        .setMessage(message)
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+        }.start()
+    }
+
+    private fun buildImportMessage(summary: VaultBackup.ImportSummary): String {
+        val builder = StringBuilder()
+        builder.append("${summary.addedEntries} entries imported")
+        if (summary.addedCategories > 0) builder.append(" into ${summary.addedCategories} new categories")
+        builder.append('.')
+        if (summary.skippedEntries > 0) {
+            builder.append("\n\n${summary.skippedEntries} entries were skipped because they already exist in the vault.")
+        }
+        return builder.toString()
+    }
+
+    /**
+     * Asks for the master password and only continues when it opens the vault database.
+     */
+    private fun promptMasterPassword(title: String, onVerified: (String) -> Unit) {
+        val view = layoutInflater.inflate(R.layout.dialog_verify_password, null)
+        val input = view.findViewById<EditText>(R.id.verifyPasswordInput)
+        ThemeManager.applyThemeToEditText(input)
+
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(R.string.verify_msg)
+            .setView(view)
+            .setPositiveButton("Verify") { _, _ ->
+                val password = input.text.toString()
+                if (password.isEmpty()) {
+                    Toast.makeText(this, "Please enter a password", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                if (validateMasterPassword(password)) {
+                    onVerified(password)
+                } else {
+                    Toast.makeText(this, "Incorrect Master Password", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun validateMasterPassword(password: String): Boolean {
+        val passBytes = password.toByteArray()
+        return try {
+            val helper = DatabaseHelper(this, passBytes)
+            val db = helper.readableDatabase
+            val cursor = db.rawQuery("SELECT count(*) FROM sqlite_master", null)
+            cursor.moveToFirst()
+            cursor.close()
+            db.close()
+            helper.close()
+            true
         } catch (e: Exception) {
-            Toast.makeText(this, "Export Failed: ${e.message}", Toast.LENGTH_LONG).show()
+            false
+        } finally {
+            SecurityUtils.clear(passBytes)
         }
     }
 
@@ -210,6 +354,7 @@ class SettingsActivity : BaseActivity() {
         ThemeManager.applyFontToView(previewCardText, currentFontType, currentFontSize)
         
         ThemeManager.applyThemeToButton(findViewById(R.id.btnExportVault), currentBtnHue, currentBtnSat, currentBtnVal, currentGlow, currentRadius, currentFontType, currentFontSize)
+        ThemeManager.applyThemeToButton(findViewById(R.id.btnImportVault), currentBtnHue, currentBtnSat, currentBtnVal, currentGlow, currentRadius, currentFontType, currentFontSize)
         ThemeManager.applyThemeToButton(findViewById(R.id.btnSaveTheme), currentBtnHue, currentBtnSat, currentBtnVal, currentGlow, currentRadius, currentFontType, currentFontSize)
     }
 }
