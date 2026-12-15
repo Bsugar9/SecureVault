@@ -1,7 +1,12 @@
 package com.example.securedb
 
+import android.os.Handler
+import android.os.Looper
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
@@ -37,10 +42,12 @@ class CategoryAdapter(
         holder.icon.setColorFilter(ThemeManager.getBtnColor(holder.itemView.context))
         applySelection(holder, position)
 
-        holder.itemView.setOnClickListener { onItemClick(category) }
-        holder.itemView.setOnLongClickListener {
-            onItemLongClick(category)
-            true
+        val holdDetector = HoldDetector { onItemLongClick(category) }
+        holder.itemView.setOnTouchListener(holdDetector)
+        holder.itemView.setOnClickListener {
+            if (!holdDetector.consumeTriggered()) {
+                onItemClick(category)
+            }
         }
     }
 
@@ -48,6 +55,8 @@ class CategoryAdapter(
         if (selectedId == categories[position].id) {
             holder.card.strokeWidth = 4
             holder.card.strokeColor = ThemeManager.getBtnColor(holder.itemView.context)
+        } else {
+            holder.card.strokeWidth = 2
         }
     }
 
@@ -115,6 +124,8 @@ class EntryAdapter(
         if (selectedId == entries[position].id) {
             holder.card.strokeWidth = 4
             holder.card.strokeColor = ThemeManager.getBtnColor(holder.itemView.context)
+        } else {
+            holder.card.strokeWidth = 2
         }
     }
 
@@ -128,5 +139,57 @@ class EntryAdapter(
     fun updateData(newEntries: List<EntryModel>) {
         entries = newEntries
         notifyDataSetChanged()
+    }
+}
+
+/**
+ * Fires [onHold] when the view is held down for [holdMillis] without moving.
+ * A scroll or a short tap cancels the timer. The triggered flag lets the click handler
+ * ignore the tap that follows a completed hold.
+ */
+private class HoldDetector(
+    private val holdMillis: Long = 2000L,
+    private val onHold: () -> Unit
+) : View.OnTouchListener {
+    private val handler = Handler(Looper.getMainLooper())
+    private var triggered = false
+    private var downX = 0f
+    private var downY = 0f
+    private var slop = 0
+    private var heldView: View? = null
+
+    private val runnable = Runnable {
+        triggered = true
+        heldView?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        onHold()
+    }
+
+    override fun onTouch(v: View, event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                heldView = v
+                triggered = false
+                downX = event.rawX
+                downY = event.rawY
+                slop = ViewConfiguration.get(v.context).scaledTouchSlop
+                handler.removeCallbacks(runnable)
+                handler.postDelayed(runnable, holdMillis)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!triggered && (Math.abs(event.rawX - downX) > slop || Math.abs(event.rawY - downY) > slop)) {
+                    handler.removeCallbacks(runnable)
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> handler.removeCallbacks(runnable)
+        }
+        return false
+    }
+
+    fun consumeTriggered(): Boolean {
+        if (triggered) {
+            triggered = false
+            return true
+        }
+        return false
     }
 }

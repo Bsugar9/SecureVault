@@ -60,10 +60,7 @@ class MainActivity : BaseActivity() {
             currentSortOrder = "title ASC"
             refreshList()
         }, { category ->
-            selectedCategory = category
-            selectedEntry = null
-            categoryAdapter.setSelected(category.id)
-            Toast.makeText(this, "Selected \"${category.name}\"", Toast.LENGTH_SHORT).show()
+            deleteCategoryWithConfirmation(category)
         })
 
         entryAdapter = EntryAdapter(emptyList(), { entry ->
@@ -358,7 +355,7 @@ class MainActivity : BaseActivity() {
         if (currentCategory == null) {
             val category = selectedCategory
             if (category == null) {
-                Toast.makeText(this, "Long-press a category to select it", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Hold a category for 2 seconds to delete it", Toast.LENGTH_SHORT).show()
                 return
             }
             deleteCategoryWithConfirmation(category)
